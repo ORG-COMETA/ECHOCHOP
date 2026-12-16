@@ -1,0 +1,2005 @@
+openapi: 3.0.3
+info:
+  title: EcoShop API
+  version: 0.1.0
+  description: |
+    Contrato de la API de EcoShop entre **Frontend y Backend**, más las **herramientas internas** que usa el Eco-Copilot.
+
+    **Estado:** propuesta v0.1 para acuerdo del equipo. Es independiente de la tecnología de backend (PENDIENTE).
+    Los cambios en este archivo son cambios de contrato: se acuerdan en el hilo "Arquitectura y Contratos API" y entran por Pull Request.
+
+    **Convenciones**
+    - Base: `/api/v1`. Formato: JSON en UTF-8. Identificadores y enums en inglés; descripciones en español.
+    - Dinero: entero en pesos colombianos (`priceCop`), sin decimales.
+    - Huella: kg CO₂e. **Toda cifra ambiental viaja con fuente, nivel de confianza y versión de metodología.**
+    - Fechas: ISO 8601 en UTC.
+    - Errores: `application/problem+json` (ver `Problem`).
+    - Paginación: `page` (desde 1) y `pageSize` (máximo 50).
+    - Autenticación: `Authorization: Bearer <token>`. La alternativa de cookie httpOnly queda PENDIENTE.
+    - Roles: `customer`, `brand`, `admin`.
+    - Los datos del catálogo son sintéticos; el nivel de confianza `demo` se muestra como "Dato de demostración".
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local (puerto SUPUESTO)
+tags:
+  - name: Auth
+    description: Registro, sesión y cuenta
+  - name: Catalog
+    description: Productos, huella, categorías y metodología
+  - name: Cart
+    description: Carrito y swap sostenible
+  - name: Orders
+    description: Checkout, pagos y pedidos
+  - name: Impact
+    description: Impacto del usuario
+  - name: Brand
+    description: Panel de marca
+  - name: Content
+    description: Contenido educativo
+  - name: Copilot
+    description: Eco-Copilot
+  - name: Internal
+    description: Herramientas del Eco-Copilot (solo servicio ai-core)
+  - name: System
+    description: Salud del servicio
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Estado del servicio
+      security: []
+      responses:
+        '200':
+          description: Servicio activo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+
+  # ------------------------------------------------------------ AUTH
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Crear cuenta
+      description: Requiere consentimiento explícito de tratamiento de datos.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Cuenta creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Iniciar sesión
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Sesión iniciada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Cerrar sesión
+      responses:
+        '204':
+          description: Sesión cerrada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /me:
+    get:
+      tags: [Auth]
+      summary: Datos de la cuenta actual
+      responses:
+        '200':
+          description: Cuenta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      tags: [Auth]
+      summary: Eliminar la cuenta y sus datos personales
+      description: Atiende el derecho de supresión. Los pedidos se conservan de forma anonimizada.
+      responses:
+        '204':
+          description: Cuenta eliminada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ------------------------------------------------------------ CATALOG
+  /products:
+    get:
+      tags: [Catalog]
+      summary: Listar productos con filtros
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Búsqueda por texto
+          schema:
+            type: string
+        - name: category
+          in: query
+          schema:
+            type: string
+          description: Slug de la categoría
+        - name: material
+          in: query
+          description: Slugs de materiales (combinables)
+          schema:
+            type: array
+            items:
+              type: string
+        - name: origin
+          in: query
+          schema:
+            $ref: '#/components/schemas/OriginScope'
+        - name: impactLevel
+          in: query
+          description: Niveles de impacto (combinables)
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/ImpactLevel'
+        - name: brandId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: minPriceCop
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+        - name: maxPriceCop
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [footprint_asc, price_asc, price_desc, newest]
+            default: footprint_asc
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Página de productos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /products/{productId}:
+    get:
+      tags: [Catalog]
+      summary: Detalle de un producto
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: Producto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /products/{productId}/footprint:
+    get:
+      tags: [Catalog]
+      summary: Desglose de huella con factores y fuentes
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: Huella detallada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FootprintDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /products/{productId}/alternatives:
+    get:
+      tags: [Catalog]
+      summary: Alternativas de menor impacto
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10
+            default: 3
+      responses:
+        '200':
+          description: Alternativas ordenadas por ahorro de CO₂e
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Alternative'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /categories:
+    get:
+      tags: [Catalog]
+      summary: Categorías de producto
+      security: []
+      responses:
+        '200':
+          description: Categorías
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+  /materials:
+    get:
+      tags: [Catalog]
+      summary: Materiales
+      security: []
+      responses:
+        '200':
+          description: Materiales
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Material'
+  /certifications:
+    get:
+      tags: [Catalog]
+      summary: Certificaciones disponibles
+      security: []
+      responses:
+        '200':
+          description: Certificaciones
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Certification'
+  /methodology:
+    get:
+      tags: [Catalog]
+      summary: Metodología de huella vigente
+      description: Alimenta la pantalla "Metodología" y los enlaces "¿Cómo calculamos esto?".
+      security: []
+      responses:
+        '200':
+          description: Metodología
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Methodology'
+
+  # ------------------------------------------------------------ CART
+  /cart:
+    get:
+      tags: [Cart]
+      summary: Carrito actual con huella y sugerencias de swap
+      responses:
+        '200':
+          description: Carrito
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /cart/items:
+    post:
+      tags: [Cart]
+      summary: Agregar un producto al carrito
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddCartItemRequest'
+      responses:
+        '201':
+          description: Carrito actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /cart/items/{itemId}:
+    patch:
+      tags: [Cart]
+      summary: Cambiar la cantidad de un ítem
+      parameters:
+        - $ref: '#/components/parameters/ItemId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 99
+      responses:
+        '200':
+          description: Carrito actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Cart]
+      summary: Quitar un ítem del carrito
+      parameters:
+        - $ref: '#/components/parameters/ItemId'
+      responses:
+        '200':
+          description: Carrito actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /cart/items/{itemId}/swap:
+    post:
+      tags: [Cart]
+      summary: Cambiar un ítem por una alternativa sostenible
+      parameters:
+        - $ref: '#/components/parameters/ItemId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [alternativeProductId]
+              properties:
+                alternativeProductId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Carrito con el cambio aplicado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ------------------------------------------------------------ ORDERS
+  /checkout:
+    post:
+      tags: [Orders]
+      summary: Crear el pedido e iniciar el pago
+      description: |
+        Crea el pedido a partir del carrito. El pago es en **modo de prueba**; la pasarela es PENDIENTE y queda detrás de una interfaz propia.
+        Es **idempotente** por `Idempotency-Key`: repetir la solicitud no duplica el pedido ni el cobro.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 100
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutRequest'
+      responses:
+        '201':
+          description: Pedido creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /payments/webhook:
+    post:
+      tags: [Orders]
+      summary: Notificación de la pasarela
+      description: Lo llama la pasarela. Se valida la firma del encabezado `X-Signature`. Nunca incluye datos de tarjeta.
+      security: []
+      parameters:
+        - name: X-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Evento recibido
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /orders:
+    get:
+      tags: [Orders]
+      summary: Historial de pedidos del usuario
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Página de pedidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /orders/{orderId}:
+    get:
+      tags: [Orders]
+      summary: Detalle de un pedido con su impacto
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Pedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ------------------------------------------------------------ IMPACT
+  /impact/me:
+    get:
+      tags: [Impact]
+      summary: Impacto acumulado del usuario
+      parameters:
+        - name: months
+          in: query
+          description: Meses de historial para la evolución
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 12
+            default: 6
+      responses:
+        '200':
+          description: Impacto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Impact'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ------------------------------------------------------------ BRAND
+  /brand/products:
+    get:
+      tags: [Brand]
+      summary: Productos de la marca
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Página de productos de la marca
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Brand]
+      summary: Crear un producto
+      description: Calcula y guarda la huella con la metodología vigente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductInput'
+      responses:
+        '201':
+          description: Producto creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /brand/products/{productId}:
+    get:
+      tags: [Brand]
+      summary: Detalle de un producto propio
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: Producto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Brand]
+      summary: Actualizar un producto
+      description: Recalcula la huella y registra la nueva fecha de cálculo.
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductInput'
+      responses:
+        '200':
+          description: Producto actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /brand/products/{productId}/stock:
+    patch:
+      tags: [Brand]
+      summary: Actualizar el inventario
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stock]
+              properties:
+                stock:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: Inventario actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /brand/footprint-preview:
+    post:
+      tags: [Brand]
+      summary: Calcular la huella en vivo sin guardar
+      description: Se usa al crear o editar un producto para mostrar la huella mientras se completan los datos.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductInput'
+      responses:
+        '200':
+          description: Huella calculada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Footprint'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /brand/orders:
+    get:
+      tags: [Brand]
+      summary: Pedidos que incluyen productos de la marca
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Página de pedidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /brand/metrics:
+    get:
+      tags: [Brand]
+      summary: Métricas verdes de la marca
+      responses:
+        '200':
+          description: Métricas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrandMetrics'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /brand/certifications:
+    post:
+      tags: [Brand]
+      summary: Asociar una certificación a la marca
+      description: La verificación formal por terceros está fuera de alcance; el estado inicial es `declared`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [certificationId]
+              properties:
+                certificationId:
+                  type: string
+                  format: uuid
+                evidenceUrl:
+                  type: string
+                  format: uri
+      responses:
+        '201':
+          description: Certificación asociada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Certification'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ------------------------------------------------------------ CONTENT
+  /articles:
+    get:
+      tags: [Content]
+      summary: Artículos educativos
+      security: []
+      parameters:
+        - name: topic
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Página de artículos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticlePage'
+  /articles/{slug}:
+    get:
+      tags: [Content]
+      summary: Detalle de un artículo
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Artículo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Article'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ------------------------------------------------------------ COPILOT
+  /copilot/messages:
+    post:
+      tags: [Copilot]
+      summary: Enviar un mensaje al Eco-Copilot
+      description: |
+        El backend es la puerta de entrada: autentica, aplica límites de uso y reenvía al servicio `ai-core`.
+        La respuesta contiene solo datos obtenidos de las herramientas, con su fuente y nivel de confianza.
+        Si no hay datos, el texto lo dice ("no tengo datos") y no se inventan cifras.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CopilotRequest'
+      responses:
+        '200':
+          description: Respuesta del Copilot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CopilotResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: El servicio de IA no está disponible
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  # ------------------------------------------------------------ INTERNAL TOOLS
+  /internal/tools/search-products:
+    post:
+      tags: [Internal]
+      summary: Herramienta `buscar_productos`
+      security:
+        - internalKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolSearchRequest'
+      responses:
+        '200':
+          description: Productos con huella
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProductSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/tools/product-footprint:
+    post:
+      tags: [Internal]
+      summary: Herramienta `consultar_huella`
+      security:
+        - internalKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId]
+              properties:
+                productId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Huella con fuente y confianza. Si no hay huella calculada, `footprint` es nulo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [productId, footprint]
+                properties:
+                  productId:
+                    type: string
+                    format: uuid
+                  productName:
+                    type: string
+                  footprint:
+                    allOf:
+                      - $ref: '#/components/schemas/FootprintDetail'
+                    nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/tools/suggest-alternative:
+    post:
+      tags: [Internal]
+      summary: Herramienta `sugerir_alternativa`
+      security:
+        - internalKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId]
+              properties:
+                productId:
+                  type: string
+                  format: uuid
+                maxPriceCop:
+                  type: integer
+                  minimum: 0
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 10
+                  default: 3
+      responses:
+        '200':
+          description: Alternativas con ahorro de CO₂e y de precio
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alternatives]
+                properties:
+                  alternatives:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Alternative'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/tools/build-cart:
+    post:
+      tags: [Internal]
+      summary: Herramienta `armar_carrito_sostenible`
+      description: Propone un carrito dentro de un presupuesto. **No modifica** el carrito del usuario; la persona decide si lo agrega.
+      security:
+        - internalKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [budgetCop]
+              properties:
+                budgetCop:
+                  type: integer
+                  minimum: 1
+                categories:
+                  type: array
+                  items:
+                    type: string
+                maxItems:
+                  type: integer
+                  minimum: 1
+                  maximum: 20
+                  default: 5
+      responses:
+        '200':
+          description: Carrito propuesto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposedCart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    internalKey:
+      type: apiKey
+      in: header
+      name: X-Internal-Key
+      description: Clave interna entre ai-core y backend. Nunca se expone al navegador.
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 20
+    ProductId:
+      name: productId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: Solicitud mal formada
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Falta autenticación o es inválida
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Sin permiso para esta acción
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Recurso no encontrado
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Conflicto con el estado actual (por ejemplo, sin stock suficiente)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unprocessable:
+      description: Datos inválidos
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: Límite de uso superado
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Segundos para reintentar
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    # ---------------------------------------------------------- COMUNES
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          description: URI o identificador del tipo de error
+          example: about:blank
+        title:
+          type: string
+          example: Datos inválidos
+        status:
+          type: integer
+          example: 422
+        code:
+          type: string
+          description: Código estable para el frontend
+          example: VALIDATION_ERROR
+          enum:
+            - VALIDATION_ERROR
+            - UNAUTHENTICATED
+            - FORBIDDEN
+            - NOT_FOUND
+            - OUT_OF_STOCK
+            - CART_EMPTY
+            - EMAIL_IN_USE
+            - CONSENT_REQUIRED
+            - PAYMENT_FAILED
+            - RATE_LIMITED
+            - AI_UNAVAILABLE
+            - INTERNAL_ERROR
+        detail:
+          type: string
+          description: Explicación para quien depura. El mensaje visible lo define el frontend con su archivo de strings.
+        errors:
+          type: array
+          description: Errores por campo
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field:
+                type: string
+                example: email
+              code:
+                type: string
+                example: INVALID_FORMAT
+    PageMeta:
+      type: object
+      required: [page, pageSize, totalItems, totalPages]
+      properties:
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        totalItems:
+          type: integer
+        totalPages:
+          type: integer
+    Money:
+      type: integer
+      minimum: 0
+      description: Pesos colombianos, sin decimales
+      example: 59900
+    ImpactLevel:
+      type: string
+      description: Nivel de impacto frente a su categoría. `offset` equivale al "neutro/compensado" y exige compensación verificada.
+      enum: [low, medium, high, offset]
+    Confidence:
+      type: string
+      description: Calidad del dato. `demo` se muestra como "Dato de demostración".
+      enum: [verified, estimated, demo]
+    OriginScope:
+      type: string
+      enum: [local, national, regional, international]
+    Source:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          example: Base pública de factores de emisión
+        url:
+          type: string
+          format: uri
+        year:
+          type: integer
+          example: 2024
+    Image:
+      type: object
+      required: [url, alt]
+      properties:
+        url:
+          type: string
+          format: uri
+        alt:
+          type: string
+          description: Texto alternativo obligatorio
+    Category:
+      type: object
+      required: [id, slug, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+    Material:
+      type: object
+      required: [id, slug, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+    BrandRef:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    # ---------------------------------------------------------- HUELLA
+    Footprint:
+      type: object
+      description: Resumen de huella. Siempre con nivel de confianza y versión de metodología.
+      required: [totalKgCo2e, impactLevel, confidence, methodologyVersion, calculatedAt]
+      properties:
+        totalKgCo2e:
+          type: number
+          minimum: 0
+          example: 0.9
+        materialsKg:
+          type: number
+          minimum: 0
+        productionKg:
+          type: number
+          minimum: 0
+        transportKg:
+          type: number
+          minimum: 0
+        packagingKg:
+          type: number
+          minimum: 0
+        endOfLifeKg:
+          type: number
+          minimum: 0
+          nullable: true
+        impactLevel:
+          $ref: '#/components/schemas/ImpactLevel'
+        confidence:
+          $ref: '#/components/schemas/Confidence'
+        methodologyVersion:
+          type: string
+          example: v0.1
+        calculatedAt:
+          type: string
+          format: date-time
+    EmissionFactorUsed:
+      type: object
+      required: [name, unit, value, source]
+      properties:
+        name:
+          type: string
+          example: Acero inoxidable
+        stage:
+          type: string
+          enum: [materials, production, transport, packaging, end_of_life]
+        unit:
+          type: string
+          example: kg CO2e por kg
+        value:
+          type: number
+        source:
+          $ref: '#/components/schemas/Source'
+    FootprintDetail:
+      allOf:
+        - $ref: '#/components/schemas/Footprint'
+        - type: object
+          required: [factors, sources]
+          properties:
+            factors:
+              type: array
+              items:
+                $ref: '#/components/schemas/EmissionFactorUsed'
+            sources:
+              type: array
+              items:
+                $ref: '#/components/schemas/Source'
+    Methodology:
+      type: object
+      required: [version, formula, confidenceLevels, impactLevels]
+      properties:
+        version:
+          type: string
+        formula:
+          type: string
+          example: huella = materiales + producción + transporte + embalaje + fin de vida (opcional)
+        confidenceLevels:
+          type: array
+          items:
+            type: object
+            required: [level, description]
+            properties:
+              level:
+                $ref: '#/components/schemas/Confidence'
+              description:
+                type: string
+        impactLevels:
+          type: array
+          items:
+            type: object
+            required: [level, description]
+            properties:
+              level:
+                $ref: '#/components/schemas/ImpactLevel'
+              description:
+                type: string
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+        updatedAt:
+          type: string
+          format: date-time
+
+    # ---------------------------------------------------------- CATÁLOGO
+    ProductSummary:
+      type: object
+      required: [id, name, priceCop, brand, impactLevel, confidence, inStock]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        shortDescription:
+          type: string
+        priceCop:
+          $ref: '#/components/schemas/Money'
+        brand:
+          $ref: '#/components/schemas/BrandRef'
+        category:
+          $ref: '#/components/schemas/Category'
+        image:
+          $ref: '#/components/schemas/Image'
+        totalKgCo2e:
+          type: number
+          nullable: true
+          description: Nulo si el producto aún no tiene huella calculada
+        impactLevel:
+          $ref: '#/components/schemas/ImpactLevel'
+        confidence:
+          $ref: '#/components/schemas/Confidence'
+        inStock:
+          type: boolean
+    MaterialShare:
+      type: object
+      required: [material, percentage]
+      properties:
+        material:
+          $ref: '#/components/schemas/Material'
+        percentage:
+          type: number
+          minimum: 0
+          maximum: 100
+    Origin:
+      type: object
+      required: [city, country]
+      properties:
+        city:
+          type: string
+        country:
+          type: string
+          description: Código ISO 3166-1 alfa-2
+          example: CO
+    TransportLeg:
+      type: object
+      required: [from, to, mode, distanceKm]
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+        mode:
+          type: string
+          enum: [road, sea, air, rail]
+        distanceKm:
+          type: number
+          minimum: 0
+    Product:
+      allOf:
+        - $ref: '#/components/schemas/ProductSummary'
+        - type: object
+          required: [stock, status, materials, origin]
+          properties:
+            longDescription:
+              type: string
+              maxLength: 600
+            images:
+              type: array
+              minItems: 1
+              maxItems: 5
+              items:
+                $ref: '#/components/schemas/Image'
+            materials:
+              type: array
+              items:
+                $ref: '#/components/schemas/MaterialShare'
+            origin:
+              $ref: '#/components/schemas/Origin'
+            originScope:
+              $ref: '#/components/schemas/OriginScope'
+            traceability:
+              type: array
+              description: Tramos de origen y transporte
+              items:
+                $ref: '#/components/schemas/TransportLeg'
+            footprint:
+              allOf:
+                - $ref: '#/components/schemas/Footprint'
+              nullable: true
+            certifications:
+              type: array
+              items:
+                $ref: '#/components/schemas/Certification'
+            stock:
+              type: integer
+              minimum: 0
+            status:
+              type: string
+              enum: [draft, published, out_of_stock, inactive]
+    ProductInput:
+      type: object
+      required: [name, shortDescription, priceCop, categoryId, materials, origin, images, stock]
+      properties:
+        name:
+          type: string
+          maxLength: 60
+        shortDescription:
+          type: string
+          maxLength: 140
+        longDescription:
+          type: string
+          maxLength: 600
+        priceCop:
+          $ref: '#/components/schemas/Money'
+        categoryId:
+          type: string
+          format: uuid
+        materials:
+          type: array
+          minItems: 1
+          description: Los porcentajes deben sumar 100
+          items:
+            type: object
+            required: [materialId, percentage]
+            properties:
+              materialId:
+                type: string
+                format: uuid
+              percentage:
+                type: number
+                minimum: 0
+                maximum: 100
+        massKg:
+          type: number
+          minimum: 0
+          description: Masa del producto, usada por el cálculo de materiales
+        origin:
+          $ref: '#/components/schemas/Origin'
+        transport:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransportLeg'
+        packagingType:
+          type: string
+        images:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/Image'
+        stock:
+          type: integer
+          minimum: 0
+        status:
+          type: string
+          enum: [draft, published]
+          default: draft
+    Alternative:
+      type: object
+      required: [product, savedKgCo2e, savedCop]
+      properties:
+        product:
+          $ref: '#/components/schemas/ProductSummary'
+        savedKgCo2e:
+          type: number
+          description: Ahorro de CO₂e frente al producto original
+        savedCop:
+          type: integer
+          description: Ahorro de dinero frente al producto original; negativo si cuesta más
+        reason:
+          type: string
+        confidence:
+          $ref: '#/components/schemas/Confidence'
+    Certification:
+      type: object
+      required: [id, name, issuer, guarantees, verificationStatus]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Fair Trade
+        issuer:
+          type: string
+        guarantees:
+          type: string
+          description: Qué garantiza, en una frase clara
+        icon:
+          $ref: '#/components/schemas/Image'
+        verificationStatus:
+          type: string
+          enum: [verified, declared, simulated]
+    ProductPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductSummary'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    # ---------------------------------------------------------- AUTH
+    RegisterRequest:
+      type: object
+      required: [email, password, name, consentAccepted]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 8
+        name:
+          type: string
+          maxLength: 80
+        role:
+          type: string
+          enum: [customer, brand]
+          default: customer
+        consentAccepted:
+          type: boolean
+          description: Debe ser verdadero (consentimiento explícito)
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+    User:
+      type: object
+      required: [id, email, name, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        role:
+          type: string
+          enum: [customer, brand, admin]
+        brand:
+          allOf:
+            - $ref: '#/components/schemas/BrandRef'
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    AuthResponse:
+      type: object
+      required: [user, accessToken, expiresIn]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        accessToken:
+          type: string
+        expiresIn:
+          type: integer
+          description: Segundos de vigencia
+
+    # ---------------------------------------------------------- CARRITO
+    CartItem:
+      type: object
+      required: [id, product, quantity, unitPriceCop]
+      properties:
+        id:
+          type: string
+          format: uuid
+        product:
+          $ref: '#/components/schemas/ProductSummary'
+        quantity:
+          type: integer
+          minimum: 1
+        unitPriceCop:
+          $ref: '#/components/schemas/Money'
+        unitKgCo2e:
+          type: number
+          nullable: true
+    SwapSuggestion:
+      type: object
+      required: [cartItemId, alternative]
+      properties:
+        cartItemId:
+          type: string
+          format: uuid
+        alternative:
+          $ref: '#/components/schemas/Alternative'
+    Cart:
+      type: object
+      required: [id, items, subtotalCop, totalKgCo2e, confidence]
+      properties:
+        id:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartItem'
+        subtotalCop:
+          $ref: '#/components/schemas/Money'
+        totalKgCo2e:
+          type: number
+          description: Huella total del pedido
+        confidence:
+          allOf:
+            - $ref: '#/components/schemas/Confidence'
+          description: El nivel más bajo entre los ítems
+        methodologyVersion:
+          type: string
+        swapSuggestions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SwapSuggestion'
+    AddCartItemRequest:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+    ProposedCart:
+      type: object
+      required: [items, subtotalCop, totalKgCo2e, withinBudget]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartItem'
+        subtotalCop:
+          $ref: '#/components/schemas/Money'
+        totalKgCo2e:
+          type: number
+        comparisonKgCo2e:
+          type: number
+          nullable: true
+          description: Huella de la opción estándar usada como referencia
+        withinBudget:
+          type: boolean
+        confidence:
+          $ref: '#/components/schemas/Confidence'
+
+    # ---------------------------------------------------------- PEDIDOS
+    Address:
+      type: object
+      required: [line1, city, country]
+      properties:
+        line1:
+          type: string
+        line2:
+          type: string
+        city:
+          type: string
+        region:
+          type: string
+        country:
+          type: string
+          example: CO
+    CheckoutRequest:
+      type: object
+      required: [shippingAddress, phone]
+      properties:
+        shippingAddress:
+          $ref: '#/components/schemas/Address'
+        phone:
+          type: string
+          description: Número de 10 dígitos
+          example: '3001234567'
+    PaymentInfo:
+      type: object
+      required: [status, testMode]
+      properties:
+        status:
+          type: string
+          enum: [pending, requires_action, paid, failed]
+        testMode:
+          type: boolean
+          description: En esta etapa siempre es verdadero
+        providerReference:
+          type: string
+        nextAction:
+          type: object
+          nullable: true
+          description: Acción que el frontend debe ejecutar para completar el pago
+          properties:
+            type:
+              type: string
+              enum: [redirect, none]
+            url:
+              type: string
+              format: uri
+    OrderItem:
+      type: object
+      required: [productId, name, quantity, unitPriceCop]
+      description: Precio y huella se copian al momento de la compra y no cambian después
+      properties:
+        productId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        quantity:
+          type: integer
+        unitPriceCop:
+          $ref: '#/components/schemas/Money'
+        unitKgCo2e:
+          type: number
+          nullable: true
+        confidence:
+          $ref: '#/components/schemas/Confidence'
+    OrderImpact:
+      type: object
+      required: [totalKgCo2e, avoidedKgCo2e, referenceDescription]
+      properties:
+        totalKgCo2e:
+          type: number
+        avoidedKgCo2e:
+          type: number
+          minimum: 0
+        referenceDescription:
+          type: string
+          example: Frente a la opción estándar de cada categoría
+        equivalence:
+          $ref: '#/components/schemas/Equivalence'
+        confidence:
+          $ref: '#/components/schemas/Confidence'
+        shareImageUrl:
+          type: string
+          format: uri
+          nullable: true
+    Order:
+      type: object
+      required: [id, status, items, totalCop, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending_payment, paid, preparing, shipped, delivered, cancelled]
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+        totalCop:
+          $ref: '#/components/schemas/Money'
+        shippingAddress:
+          $ref: '#/components/schemas/Address'
+        payment:
+          $ref: '#/components/schemas/PaymentInfo'
+        impact:
+          $ref: '#/components/schemas/OrderImpact'
+        createdAt:
+          type: string
+          format: date-time
+    OrderPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Order'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+    CheckoutResponse:
+      type: object
+      required: [order, payment]
+      properties:
+        order:
+          $ref: '#/components/schemas/Order'
+        payment:
+          $ref: '#/components/schemas/PaymentInfo'
+
+    # ---------------------------------------------------------- IMPACTO
+    Equivalence:
+      type: object
+      required: [label, value, unit, source]
+      description: Equivalencia cotidiana, tomada de una tabla con fuente
+      properties:
+        label:
+          type: string
+          example: km sin usar un carro
+        value:
+          type: number
+          example: 9
+        unit:
+          type: string
+          example: km
+        source:
+          $ref: '#/components/schemas/Source'
+    Impact:
+      type: object
+      required: [totalAvoidedKgCo2e, ordersCount, monthly]
+      properties:
+        totalAvoidedKgCo2e:
+          type: number
+        totalKgCo2e:
+          type: number
+        ordersCount:
+          type: integer
+        monthly:
+          type: array
+          items:
+            type: object
+            required: [month, avoidedKgCo2e, totalKgCo2e]
+            properties:
+              month:
+                type: string
+                example: 2026-12
+              avoidedKgCo2e:
+                type: number
+              totalKgCo2e:
+                type: number
+        byCategory:
+          type: array
+          items:
+            type: object
+            required: [category, totalKgCo2e]
+            properties:
+              category:
+                $ref: '#/components/schemas/Category'
+              totalKgCo2e:
+                type: number
+        equivalences:
+          type: array
+          items:
+            $ref: '#/components/schemas/Equivalence'
+        referenceDescription:
+          type: string
+        confidence:
+          $ref: '#/components/schemas/Confidence'
+
+    # ---------------------------------------------------------- MARCA
+    BrandMetrics:
+      type: object
+      required: [salesCop, ordersCount, averageKgCo2e, avoidedKgCo2e]
+      properties:
+        salesCop:
+          $ref: '#/components/schemas/Money'
+        ordersCount:
+          type: integer
+        averageKgCo2e:
+          type: number
+          description: Huella promedio de sus productos
+        avoidedKgCo2e:
+          type: number
+        topProducts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductSummary'
+        advice:
+          type: array
+          description: Consejos de mejora generados con datos del producto
+          items:
+            type: object
+            required: [productId, text]
+            properties:
+              productId:
+                type: string
+                format: uuid
+              text:
+                type: string
+              estimatedSavingPercent:
+                type: number
+                nullable: true
+
+    # ---------------------------------------------------------- CONTENIDO
+    Article:
+      type: object
+      required: [slug, title, summary, topic, readingMinutes, sources]
+      properties:
+        slug:
+          type: string
+        title:
+          type: string
+          maxLength: 70
+        summary:
+          type: string
+          maxLength: 160
+        body:
+          type: string
+          description: Contenido en Markdown (300 a 600 palabras)
+        topic:
+          type: string
+        readingMinutes:
+          type: integer
+        sources:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Source'
+    ArticlePage:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Article'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    # ---------------------------------------------------------- COPILOT
+    CopilotRequest:
+      type: object
+      required: [message]
+      properties:
+        conversationId:
+          type: string
+          format: uuid
+          description: Omitir para iniciar una conversación nueva
+        message:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        context:
+          type: object
+          description: Contexto opcional de la pantalla actual
+          properties:
+            productId:
+              type: string
+              format: uuid
+            screen:
+              type: string
+    CopilotAction:
+      type: object
+      required: [type, label]
+      properties:
+        type:
+          type: string
+          enum: [add_to_cart, swap_item, view_product, open_methodology]
+        label:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+    CopilotResponse:
+      type: object
+      required: [conversationId, text, hasData]
+      properties:
+        conversationId:
+          type: string
+          format: uuid
+        text:
+          type: string
+          description: Respuesta breve basada solo en datos de las herramientas
+        hasData:
+          type: boolean
+          description: Falso cuando el Copilot respondió "no tengo datos"
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+        confidence:
+          allOf:
+            - $ref: '#/components/schemas/Confidence'
+          nullable: true
+        methodologyVersion:
+          type: string
+        cards:
+          type: array
+          description: Productos recomendados para mostrar como tarjetas
+          items:
+            $ref: '#/components/schemas/ProductSummary'
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/CopilotAction'
+    ToolSearchRequest:
+      type: object
+      properties:
+        query:
+          type: string
+        category:
+          type: string
+        material:
+          type: string
+        impactLevel:
+          $ref: '#/components/schemas/ImpactLevel'
+        maxPriceCop:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 20
+          default: 5

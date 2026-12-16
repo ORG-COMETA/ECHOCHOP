@@ -1,0 +1,187 @@
+openapi: 3.0.3
+info:
+  title: EcoShop ai-core (Eco-Copilot)
+  version: 0.1.0
+  description: |
+    Contrato **interno** entre el backend y el servicio `ai-core`. El navegador nunca llama a este servicio:
+    el backend autentica a la persona, aplica límites de uso y reenvía el mensaje.
+
+    **Estado:** propuesta v0.1 para acuerdo del equipo.
+
+    **Reglas del agente**
+    1. Responde solo con datos devueltos por las herramientas (`/internal/tools/*` del backend, ver `openapi.yaml`).
+    2. Cada cifra va con fuente y nivel de confianza.
+    3. Si no hay datos, `hasData` es falso y el texto lo dice ("no tengo datos").
+    4. No promete ahorros no calculados ni usa lenguaje engañoso ("ecológico", "100% verde").
+    5. No pide ni expone datos personales.
+    6. El agente devuelve identificadores de producto; el backend los convierte en tarjetas.
+servers:
+  - url: http://localhost:8000
+    description: Local (puerto SUPUESTO)
+paths:
+  /health:
+    get:
+      summary: Estado del servicio
+      security: []
+      responses:
+        '200':
+          description: Servicio activo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+  /v1/chat:
+    post:
+      summary: Procesar un mensaje del usuario
+      security:
+        - internalKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+      responses:
+        '200':
+          description: Respuesta del agente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponse'
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    internalKey:
+      type: apiKey
+      in: header
+      name: X-Internal-Key
+  responses:
+    Error:
+      description: Error del servicio
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            required: [title, status, code]
+            properties:
+              title:
+                type: string
+              status:
+                type: integer
+              code:
+                type: string
+                enum: [UNAUTHENTICATED, VALIDATION_ERROR, LLM_UNAVAILABLE, TOOL_FAILED, INTERNAL_ERROR]
+              detail:
+                type: string
+  schemas:
+    Source:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        url:
+          type: string
+          format: uri
+        year:
+          type: integer
+    ChatRequest:
+      type: object
+      required: [conversationId, message]
+      properties:
+        conversationId:
+          type: string
+          format: uuid
+        message:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        userId:
+          type: string
+          format: uuid
+          description: Solo para trazabilidad. No se envían datos personales al modelo.
+        context:
+          type: object
+          properties:
+            productId:
+              type: string
+              format: uuid
+            screen:
+              type: string
+        history:
+          type: array
+          description: Mensajes previos de la conversación, máximo los últimos 10
+          maxItems: 10
+          items:
+            type: object
+            required: [role, text]
+            properties:
+              role:
+                type: string
+                enum: [user, assistant]
+              text:
+                type: string
+    ChatResponse:
+      type: object
+      required: [text, hasData]
+      properties:
+        text:
+          type: string
+          description: Respuesta breve, basada solo en datos de las herramientas
+        hasData:
+          type: boolean
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+        confidence:
+          type: string
+          nullable: true
+          enum: [verified, estimated, demo]
+          description: El nivel más bajo entre las cifras citadas
+        methodologyVersion:
+          type: string
+        productIds:
+          type: array
+          description: Productos recomendados; el backend los convierte en tarjetas
+          items:
+            type: string
+            format: uuid
+        actions:
+          type: array
+          items:
+            type: object
+            required: [type, label]
+            properties:
+              type:
+                type: string
+                enum: [add_to_cart, swap_item, view_product, open_methodology]
+              label:
+                type: string
+              payload:
+                type: object
+                additionalProperties: true
+        toolCalls:
+          type: array
+          description: Trazas de las herramientas usadas, para auditoría y pruebas
+          items:
+            type: object
+            required: [name, ok]
+            properties:
+              name:
+                type: string
+                enum: [search-products, product-footprint, suggest-alternative, build-cart]
+              ok:
+                type: boolean
+              durationMs:
+                type: integer

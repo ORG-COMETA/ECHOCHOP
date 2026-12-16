@@ -1,0 +1,41 @@
+# CODEOWNERS de EcoShop
+#
+# PENDIENTE (issue REPO-03): sustituir los marcadores por usuarios o equipos reales de GitHub
+# con permiso de escritura en el repositorio. Mientras sean marcadores, GitHub señalará
+# errores en este archivo y no pedirá revisiones.
+#
+#   @TECH-LEAD     persona que lidera la parte técnica
+#   @BACKEND-REF   referente del squad Backend
+#   @FRONTEND-REF  referente del squad Frontend
+#   @IA-REF        referente del squad IA y Datos
+#   @QA-REF        referente del squad QA y DevOps
+#   @PRODUCTO-REF  coordinación de producto
+#
+# La última regla que coincide con un archivo es la que se aplica.
+# Los code owners se SOLICITAN como revisores; no se exige su aprobación (ver docs/proceso/GESTION_GITHUB.md).
+
+# Módulos
+/backend/                       @BACKEND-REF
+/frontend/                      @FRONTEND-REF
+/ai-core/                       @IA-REF @BACKEND-REF
+/database/                      @BACKEND-REF @IA-REF
+/test-data/                     @IA-REF
+/e2e/                           @QA-REF
+/infrastructure/                @QA-REF @TECH-LEAD
+/scripts/                       @QA-REF @PRODUCTO-REF
+
+# Repositorio y proceso
+/.github/                       @TECH-LEAD @QA-REF
+/.github/CODEOWNERS             @TECH-LEAD
+/CONTRIBUTING.md                @TECH-LEAD
+/README.md                      @PRODUCTO-REF @TECH-LEAD
+
+# Documentación
+/docs/arquitectura/             @TECH-LEAD
+/docs/arquitectura/contratos/   @TECH-LEAD @BACKEND-REF @FRONTEND-REF
+/docs/datos/                    @IA-REF
+/docs/ui-ux/                    @FRONTEND-REF
+/docs/proceso/                  @PRODUCTO-REF @TECH-LEAD
+/docs/infraestructura/          @QA-REF
+/docs/calidad/                  @QA-REF
+/docs/producto/                 @PRODUCTO-REF
