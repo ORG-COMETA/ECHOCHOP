@@ -61,4 +61,4 @@ Lee [`CONTRIBUTING.md`](CONTRIBUTING.md): ramas, commits, Pull Requests, definic
 
 ## Licencia
 
-**PENDIENTE** (decidir antes de hacer público el repositorio).
+**PENDIENTE** (decidir antes de volver público el repositorio).
