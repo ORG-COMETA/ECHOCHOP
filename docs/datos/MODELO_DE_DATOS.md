@@ -47,4 +47,4 @@ erDiagram
 
 ## Pendientes
 
-Diccionario de datos completo, índices y restricciones, y estrategia de respaldo.
+Tanto el diccionario de datos completo, índices y restricciones, y estrategia de respaldo.
