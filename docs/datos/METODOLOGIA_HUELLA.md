@@ -55,4 +55,4 @@ Tabla propia con fuente (por ejemplo, km en carro). No se improvisan. Formato: �
 
 ## Límites
 
-La huella es una estimación. Se informa el nivel de confianza y no se promete precisión que no existe.
+La huella es solo una estimación. Se informa el nivel de confianza y no se promete precisión que no existe.
