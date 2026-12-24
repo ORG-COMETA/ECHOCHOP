@@ -13,4 +13,4 @@ Documentos editables que viven fuera del repositorio. Los enlaces son **privados
 
 ## Regla
 
-Un tema tiene **una sola fuente**. Mientras el documento vivo se siga editando, la copia del repositorio puede quedar desactualizada: anotar la fecha de la exportación en el encabezado de la copia.
+Un tema tiene **una sola fuente**. Mientras el documento vivo se siga editando, la copia del repositorio puede estar desactualizada: anotar la fecha de la exportación en el encabezado de la copia.
